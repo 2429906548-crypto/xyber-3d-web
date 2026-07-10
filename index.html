@@ -1,0 +1,896 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Xyber Air · 拖拽随机爆炸视图</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { width: 100%; height: 100%; overflow: hidden; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      color: #eef6ff;
+      background: #000;
+      user-select: none;
+      touch-action: none;
+    }
+    #scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; transition: filter .55s ease, opacity .55s ease; }
+    #scene.focus-blur { filter: blur(12px) brightness(.22) saturate(.45); }
+    #focusScene { position: fixed; inset: 0; width: 100%; height: 100%; display: none; pointer-events: none; z-index: 2; }
+    #focusScene.active { display: block; }
+    #scene:active { cursor: grabbing; }
+    .grain { display: none; }
+    .hud {
+      position: fixed; z-index: 4; left: 26px; top: 24px;
+      width: min(430px, calc(100vw - 52px)); pointer-events: none;
+    }
+    .panel {
+      border: 1px solid rgba(255,255,255,.14);
+      border-radius: 28px;
+      background: linear-gradient(180deg, rgba(12, 20, 40, .72), rgba(6, 10, 22, .48));
+      box-shadow: 0 24px 80px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.08);
+      backdrop-filter: blur(18px);
+    }
+    .hero { padding: 22px 22px 18px; }
+    .tag {
+      display: inline-flex; align-items: center; gap: 9px;
+      margin-bottom: 15px; padding: 8px 12px; border-radius: 999px;
+      color: #aeeeff; background: rgba(67, 214, 255, .12);
+      border: 1px solid rgba(67, 214, 255, .24);
+      font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
+    }
+    .tag::before {
+      content: ""; width: 8px; height: 8px; border-radius: 50%;
+      background: #42d8ff; box-shadow: 0 0 18px #42d8ff;
+    }
+    h1 { font-size: clamp(34px, 5.2vw, 62px); line-height: .92; letter-spacing: -.065em; }
+    .subtitle { margin-top: 14px; color: rgba(238,246,255,.72); line-height: 1.75; font-size: 14px; }
+    .meter-wrap { margin-top: 18px; display: grid; gap: 10px; }
+    .meter-title { display: flex; justify-content: space-between; color: rgba(238,246,255,.68); font-size: 12px; letter-spacing: .03em; }
+    .meter {
+      height: 12px; border-radius: 999px; overflow: hidden;
+      border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.08);
+    }
+    .bar { width: 0%; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #35d7ff, #7b61ff, #ff74d4); box-shadow: 0 0 28px rgba(80, 211, 255, .6); }
+    .tips {
+      position: fixed; z-index: 4; right: 24px; bottom: 22px;
+      padding: 15px 17px; color: rgba(238,246,255,.78); font-size: 13px; line-height: 1.9;
+      pointer-events: none;
+    }
+    kbd {
+      display: inline-block; min-width: 24px; padding: 2px 7px; margin: 0 2px;
+      border-radius: 8px; color: #fff; background: rgba(255,255,255,.14);
+      border: 1px solid rgba(255,255,255,.18); font-family: inherit; font-size: .9em;
+    }
+    .loading {
+      position: fixed; z-index: 5; left: 50%; top: 50%; transform: translate(-50%, -50%);
+      width: min(420px, calc(100vw - 44px)); padding: 24px; text-align: center;
+      transition: opacity .45s ease, transform .45s ease;
+    }
+    .loading.hidden { opacity: 0; transform: translate(-50%, -46%); pointer-events: none; }
+    .loading b { display: block; font-size: 24px; letter-spacing: -.03em; }
+    .loading span { display: block; margin-top: 9px; color: rgba(238,246,255,.68); line-height: 1.65; }
+    @media (max-width: 760px) {
+      .hud { left: 14px; top: 14px; width: calc(100vw - 28px); }
+      .hero { padding: 16px; }
+      .subtitle { display: none; }
+      .tips { left: 14px; right: 14px; bottom: 14px; text-align: center; }
+    }
+
+    .debug-badge {
+      position: fixed; left: 18px; bottom: 18px; z-index: 10;
+      padding: 9px 11px; border-radius: 12px;
+      color: rgba(238,246,255,.82); font-size: 12px; line-height: 1.55;
+      background: rgba(0,0,0,.42); border: 1px solid rgba(255,255,255,.14);
+      backdrop-filter: blur(12px); pointer-events: none;
+    }
+
+    .controls {
+      position: fixed; right: 24px; top: 24px; z-index: 6;
+      width: min(280px, calc(100vw - 48px)); padding: 14px;
+      display: grid; gap: 12px; pointer-events: auto;
+    }
+    .controls h3 { font-size: 14px; letter-spacing: .02em; color: rgba(255,255,255,.88); }
+    .control-row { display: grid; gap: 7px; color: rgba(255,255,255,.68); font-size: 12px; }
+    .control-row label { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+    .swatches { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+    .swatch {
+      height: 28px; border-radius: 10px; border: 1px solid rgba(255,255,255,.2);
+      cursor: pointer; box-shadow: inset 0 1px 0 rgba(255,255,255,.14);
+    }
+    .controls input[type="range"] { width: 100%; accent-color: #d8d8d8; }
+    .controls input[type="color"] {
+      width: 42px; height: 28px; padding: 0; border: 1px solid rgba(255,255,255,.2);
+      border-radius: 8px; background: transparent;
+    }
+    .toggle { display: flex; align-items: center; gap: 8px; }
+    @media (max-width: 760px) { .controls { right: 14px; top: auto; bottom: 82px; } }
+  </style>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+  <canvas id="focusScene"></canvas>
+  <div class="debug-badge">当前入口：xyber-air-explode.html<br />模型：assets/xyber_air.fbx<br />加载方式：直接 FBX<br />版本：1783665366</div>
+
+  <div class="grain"></div>
+
+  <main class="hud">
+    <section class="panel hero">
+      <div class="tag">Exploded View</div>
+      <h1>Xyber Air<br />零件随机爆炸视图</h1>
+      <p class="subtitle">按住页面左右拖拽，模型零件会从中心向四面八方无规则大面积爆开；拖回左侧或松开后可平滑归位。适合用于产品结构展示、官网互动首屏和 3D 配件讲解。</p>
+      <div class="meter-wrap">
+        <div class="meter-title"><span>爆开程度</span><span id="percent">0%</span></div>
+        <div class="meter"><div id="bar" class="bar"></div></div>
+      </div>
+    </section>
+  </main>
+
+  <section class="panel tips">
+    <div>滚轮缩放物体；爆开后 <kbd>点击零件</kbd> 单独浮出，背景虚化</div>
+    <div><kbd>双击</kbd> 自动演示　<kbd>R</kbd> 复位</div>
+  </section>
+
+
+  <section class="panel controls">
+    <h3>背景与光源</h3>
+    <div class="control-row">
+      <span>背景预设</span>
+      <div class="swatches">
+        <button class="swatch" data-bg="#000000" style="background:#000"></button>
+        <button class="swatch" data-bg="#111111" style="background:#111"></button>
+        <button class="swatch" data-bg="#f2f2f2" style="background:#f2f2f2"></button>
+        <button class="swatch" data-bg="#17202a" style="background:#17202a"></button>
+        <button class="swatch" data-bg="#2b241f" style="background:#2b241f"></button>
+      </div>
+    </div>
+    <div class="control-row">
+      <label>自定义背景 <input id="bgColor" type="color" value="#000000" /></label>
+    </div>
+    <div class="control-row">
+      <label>主光强度 <span id="keyValue">3.8</span></label>
+      <input id="keyLightRange" type="range" min="0" max="8" step="0.1" value="3.8" />
+    </div>
+    <div class="control-row">
+      <label>边缘光强度 <span id="rimValue">7.5</span></label>
+      <input id="rimLightRange" type="range" min="0" max="14" step="0.1" value="7.5" />
+    </div>
+    <label class="toggle"><input id="studioToggle" type="checkbox" checked /> 开启棚拍辅助光</label>
+  </section>
+
+  <section id="loading" class="panel loading">
+    <b>正在加载 3D 模型</b>
+    <span id="loadText">准备模型零件... 手机端首次加载约需 20-60 秒</span>
+  </section>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./build/three.module.js",
+        "three/addons/": "./examples/jsm/"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+    const MODEL_CANDIDATES = [
+      './assets/xyber_air.glb',
+      './assets/xyber_air.gltf',
+      './assets/xyber_air.fbx'
+    ];
+    // 车体正视镜头的基础角度；如果你的模型导出方向不同，只需要微调这个值。
+    const FRONT_ROTATION_Y = 0;
+    const MOUSE_ROTATION_RANGE = Math.PI * 2;
+    const canvas = document.querySelector('#scene');
+    const focusCanvas = document.querySelector('#focusScene');
+    const loading = document.querySelector('#loading');
+    const loadText = document.querySelector('#loadText');
+    const percentEl = document.querySelector('#percent');
+    const barEl = document.querySelector('#bar');
+    const bgColorInput = document.querySelector('#bgColor');
+    const keyLightRange = document.querySelector('#keyLightRange');
+    const rimLightRange = document.querySelector('#rimLightRange');
+    const keyValue = document.querySelector('#keyValue');
+    const rimValue = document.querySelector('#rimValue');
+    const studioToggle = document.querySelector('#studioToggle');
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x000000);
+    scene.fog = null;
+
+    const camera = new THREE.PerspectiveCamera(42, innerWidth / innerHeight, 0.05, 120);
+    camera.position.set(0, 0.35, 7.4);
+
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.0;
+    renderer.useLegacyLights = false;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    const focusScene = new THREE.Scene();
+    const focusRenderer = new THREE.WebGLRenderer({ canvas: focusCanvas, antialias: true, alpha: true });
+    focusRenderer.setSize(innerWidth, innerHeight);
+    focusRenderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    focusRenderer.outputColorSpace = THREE.SRGBColorSpace;
+    focusRenderer.toneMapping = THREE.ACESFilmicToneMapping;
+    focusRenderer.toneMappingExposure = 1.15;
+
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enabled = false;
+    controls.enableDamping = false;
+    controls.enablePan = false;
+    controls.enableZoom = false;
+    controls.rotateSpeed = 0.28;
+    controls.minPolarAngle = Math.PI * 0.34;
+    controls.maxPolarAngle = Math.PI * 0.62;
+    controls.target.set(0, 0, 0);
+
+    const keyLight = new THREE.DirectionalLight(0xffffff, 3.8);
+    keyLight.position.set(5, 6, 5);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.set(2048, 2048);
+    keyLight.shadow.camera.near = 0.5;
+    keyLight.shadow.camera.far = 30;
+    scene.add(keyLight);
+    const hemiLight = new THREE.HemisphereLight(0xffffff, 0x080808, 0.42);
+    scene.add(hemiLight);
+
+    const rimA = new THREE.PointLight(0xffffff, 7.5, 18);
+    rimA.position.set(-4.8, 1.8, 2.4);
+    scene.add(rimA);
+    const rimB = new THREE.PointLight(0xd8d8d8, 5.8, 18);
+    rimB.position.set(4.8, 2.3, -2.8);
+    scene.add(rimB);
+
+    const topSoftLight = new THREE.RectAreaLight(0xffffff, 2.2, 5.5, 3.2);
+    topSoftLight.position.set(0, 4.5, 2.2);
+    topSoftLight.lookAt(0, 0, 0);
+    scene.add(topSoftLight);
+    const frontFillLight = new THREE.PointLight(0xffffff, 1.4, 12);
+    frontFillLight.position.set(0, 1.2, 5.5);
+    scene.add(frontFillLight);
+    const studioLights = [topSoftLight, frontFillLight];
+
+    let focusAmbient;
+    let focusKey;
+    let focusRim;
+    function setupFocusLights() {
+      focusAmbient = new THREE.AmbientLight(0xffffff, 0.55);
+      focusScene.add(focusAmbient);
+      focusKey = new THREE.DirectionalLight(0xffffff, keyLight.intensity * 1.25);
+      focusKey.position.copy(keyLight.position);
+      focusScene.add(focusKey);
+      focusRim = new THREE.PointLight(0xffffff, rimA.intensity * 0.9, 14);
+      focusRim.position.copy(rimA.position);
+      focusScene.add(focusRim);
+    }
+    setupFocusLights();
+
+    const floor = new THREE.Mesh(
+      new THREE.CircleGeometry(5.7, 96),
+      new THREE.MeshStandardMaterial({ color: 0x0b1224, roughness: 0.62, metalness: 0.15, transparent: true, opacity: 0.0 })
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = -1.02;
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    const grid = new THREE.GridHelper(12, 32, 0x42d8ff, 0x22314d);
+    grid.position.y = -1.0;
+    grid.material.transparent = true;
+    grid.material.opacity = 0.0;
+    scene.add(grid);
+
+    const halo = new THREE.Mesh(
+      new THREE.TorusGeometry(2.55, 0.012, 10, 180),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.22 })
+    );
+    halo.rotation.x = Math.PI / 2;
+    halo.position.y = -0.93;
+    // 底部光圈已关闭
+    halo.visible = false;
+    scene.add(halo);
+
+    const modelRoot = new THREE.Group();
+    modelRoot.rotation.set(0, FRONT_ROTATION_Y, 0);
+    scene.add(modelRoot);
+
+    const parts = [];
+    const tempBox = new THREE.Box3();
+    const tempCenter = new THREE.Vector3();
+    const worldCenter = new THREE.Vector3();
+    const clock = new THREE.Clock();
+
+    let targetExplode = 0;
+    let currentExplode = 0;
+    let dragging = false;
+    let dragStartX = 0;
+    let dragStartExplode = 0;
+    let autoDemo = false;
+    let autoT = 0;
+    let modelReady = false;
+    let pointerNX = 0;
+    let pointerNY = 0;
+    let targetRotX = 0;
+    let targetRotY = FRONT_ROTATION_Y;
+    let currentRotX = 0;
+    let currentRotY = FRONT_ROTATION_Y;
+    let lastPointerMoveTime = performance.now();
+    let idleSpinAngle = FRONT_ROTATION_Y;
+    const IDLE_SPIN_DELAY = 900;
+    const IDLE_SPIN_SPEED = 0.22;
+    let isIdleSpinning = false;
+    const raycaster = new THREE.Raycaster();
+    const clickMouse = new THREE.Vector2();
+    let selectedPart = null;
+    let focusMesh = null;
+    let pointerDownX = 0;
+    let pointerDownY = 0;
+    let idleClickMode = false;
+    let targetZoom = 1;
+    let currentZoom = 1;
+    const MIN_ZOOM = 0.55;
+    const MAX_ZOOM = 2.35;
+
+    function makeFallbackMaterial(index, original) {
+      // 全车统一材质：深石墨灰金属漆，半哑光 + 清漆反射。
+      const material = new THREE.MeshPhysicalMaterial({
+        color: 0x303030,
+        roughness: 0.38,
+        metalness: 0.42,
+        clearcoat: 0.42,
+        clearcoatRoughness: 0.28,
+        envMapIntensity: 0.35,
+        sheen: 0.12,
+        sheenRoughness: 0.5,
+        sheenColor: new THREE.Color(0x666666),
+        emissive: new THREE.Color(0x000000),
+        emissiveIntensity: 0
+      });
+
+      // 保留法线贴图增强细节，但不沿用原贴图颜色，保证材质统一。
+      if (original && original.normalMap) material.normalMap = original.normalMap;
+      return material;
+    }
+
+    function frameObject(object) {
+      object.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(object);
+      const size = box.getSize(new THREE.Vector3());
+      const center = box.getCenter(new THREE.Vector3());
+      const maxDim = Math.max(size.x, size.y, size.z) || 1;
+      const scale = 3.7 / maxDim;
+
+      object.position.sub(center);
+      object.scale.multiplyScalar(scale);
+      object.updateMatrixWorld(true);
+
+      const fitted = new THREE.Box3().setFromObject(object);
+      const fittedCenter = fitted.getCenter(new THREE.Vector3());
+      object.position.sub(fittedCenter);
+      object.position.y += 0.02;
+      object.updateMatrixWorld(true);
+    }
+
+
+    function seededRandom(seed) {
+      const x = Math.sin(seed * 999.123) * 43758.5453123;
+      return x - Math.floor(x);
+    }
+
+    function registerParts(root) {
+      parts.length = 0;
+      root.updateMatrixWorld(true);
+
+      const rootBox = new THREE.Box3().setFromObject(root);
+      const rootCenterWorld = rootBox.getCenter(new THREE.Vector3());
+      const rootCenter = root.worldToLocal(rootCenterWorld.clone());
+      const rootSize = rootBox.getSize(new THREE.Vector3());
+      const modelRadius = Math.max(rootSize.x, rootSize.y, rootSize.z, 1) * 0.5;
+
+      let meshIndex = 0;
+      const localCenter = new THREE.Vector3();
+      const geomBox = new THREE.Box3();
+
+      root.traverse((node) => {
+        if (!node.isMesh) return;
+        node.castShadow = true;
+        node.receiveShadow = true;
+        node.frustumCulled = true;
+
+        if (Array.isArray(node.material)) {
+          node.material = node.material.map((m, i) => makeFallbackMaterial(meshIndex + i, m));
+        } else {
+          node.material = makeFallbackMaterial(meshIndex, node.material);
+        }
+
+        if (node.geometry) {
+          if (!node.geometry.boundingBox) node.geometry.computeBoundingBox();
+          geomBox.copy(node.geometry.boundingBox);
+          geomBox.getCenter(localCenter);
+          node.localToWorld(localCenter);
+          root.worldToLocal(localCenter);
+        } else {
+          node.getWorldPosition(localCenter);
+          root.worldToLocal(localCenter);
+        }
+
+        const basePosition = node.position.clone();
+        const fromCenter = localCenter.clone().sub(rootCenter);
+        const radial = fromCenter.length() / Math.max(modelRadius, 0.001);
+
+        // 无规则随机爆炸：方向不再按球形均匀展开，而是混合中心方向和随机方向。
+        const r1 = seededRandom(meshIndex + 1.11);
+        const r2 = seededRandom(meshIndex + 2.22);
+        const r3 = seededRandom(meshIndex + 3.33);
+        const r4 = seededRandom(meshIndex + 4.44);
+        const randomDir = new THREE.Vector3(r1 * 2 - 1, r2 * 2 - 1, r3 * 2 - 1).normalize();
+        const centerDir = fromCenter.lengthSq() > 0.0001 ? fromCenter.normalize() : randomDir.clone();
+        const chaos = 0.72 + r4 * 0.28;
+        const direction = centerDir.multiplyScalar(1 - chaos).add(randomDir.multiplyScalar(chaos)).normalize();
+
+        // 大面积爆开：距离差异更大，近中心零件也会被明显甩出去。
+        const distance = THREE.MathUtils.clamp(3.8 + radial * 8.5 + seededRandom(meshIndex + 5.55) * 7.5, 3.4, 15.5);
+        const spinAxis = new THREE.Vector3(
+          seededRandom(meshIndex + 6.66) * 2 - 1,
+          seededRandom(meshIndex + 7.77) * 2 - 1,
+          seededRandom(meshIndex + 8.88) * 2 - 1
+        ).normalize();
+
+        parts.push({
+          node,
+          basePosition,
+          baseQuaternion: node.quaternion.clone(),
+          direction,
+          distance,
+          spinAxis,
+          focusDirection: direction.clone().multiplyScalar(0.45).add(new THREE.Vector3(0, 0.08, 1)).normalize(),
+          spin: (seededRandom(meshIndex + 9.99) > 0.5 ? 1 : -1) * THREE.MathUtils.degToRad(28 + seededRandom(meshIndex + 10.1) * 92),
+          delay: seededRandom(meshIndex + 11.11) * 0.035
+        });
+        meshIndex++;
+      });
+    }
+
+
+
+    async function fetchModelCandidate() {
+      let lastError = null;
+      for (const baseUrl of MODEL_CANDIDATES) {
+        const url = `${baseUrl}?v=${Date.now()}`;
+        try {
+          const response = await fetch(url, { cache: 'no-store' });
+          if (!response.ok) {
+            lastError = new Error(`${baseUrl} 请求失败：${response.status}`);
+            continue;
+          }
+          const buffer = await response.arrayBuffer();
+          const head = new TextDecoder('latin1').decode(buffer.slice(0, 64));
+          const lowerUrl = baseUrl.toLowerCase();
+          const isGlb = head.startsWith('glTF');
+          const isFbxBinary = head.startsWith('Kaydara FBX Binary');
+          const isFbxAscii = head.includes('FBXHeaderExtension') || head.includes('Kaydara');
+
+          if (lowerUrl.endsWith('.glb') && isGlb) return { type: 'glb', url: baseUrl, buffer };
+          if (lowerUrl.endsWith('.gltf')) return { type: 'gltf', url: baseUrl, text: new TextDecoder().decode(buffer) };
+          if (lowerUrl.endsWith('.fbx') && (isFbxBinary || isFbxAscii)) return { type: 'fbx', url: baseUrl, buffer };
+
+          lastError = new Error(`${baseUrl} 不是 Three.js 可读取的标准 GLB/GLTF/FBX，文件头：${head.replace(/\0/g, '').trim() || '无法识别'}`);
+        } catch (error) {
+          lastError = error;
+        }
+      }
+      throw lastError || new Error('没有找到可用模型文件');
+    }
+
+    async function parseSelectedModel(candidate) {
+      if (candidate.type === 'fbx') {
+        return new FBXLoader().parse(candidate.buffer, '');
+      }
+      if (candidate.type === 'glb') {
+        const gltf = await new Promise((resolve, reject) => {
+          new GLTFLoader().parse(candidate.buffer, '', resolve, reject);
+        });
+        return gltf.scene;
+      }
+      if (candidate.type === 'gltf') {
+        const gltf = await new Promise((resolve, reject) => {
+          new GLTFLoader().parse(candidate.text, '', resolve, reject);
+        });
+        return gltf.scene;
+      }
+      throw new Error('未知模型类型');
+    }
+
+    function createSyntheticParts() {
+      const group = new THREE.Group();
+      const materialBody = new THREE.MeshStandardMaterial({ color: 0x1a314c, roughness: .38, metalness: .34 });
+      const materialDark = new THREE.MeshStandardMaterial({ color: 0x090d16, roughness: .48, metalness: .2 });
+      const materialGlass = new THREE.MeshStandardMaterial({ color: 0x52d6ff, roughness: .08, metalness: .1, transparent: true, opacity: .45 });
+      const geos = [
+        [new THREE.BoxGeometry(2.4, .34, 1.04), materialBody, [0,0,0], [0,0,0]],
+        [new THREE.BoxGeometry(1.4, .18, .62), materialGlass, [0,.28,.03], [0,0,0]],
+        [new THREE.BoxGeometry(.7, .18, 1.05), materialDark, [-1.55,-.02,0], [0,0,.08]],
+        [new THREE.BoxGeometry(.7, .18, 1.05), materialDark, [1.55,-.02,0], [0,0,-.08]],
+        [new THREE.CylinderGeometry(.33,.33,.22,32), materialDark, [-.9,-.32,.62], [Math.PI/2,0,0]],
+        [new THREE.CylinderGeometry(.33,.33,.22,32), materialDark, [.9,-.32,.62], [Math.PI/2,0,0]],
+        [new THREE.CylinderGeometry(.33,.33,.22,32), materialDark, [-.9,-.32,-.62], [Math.PI/2,0,0]],
+        [new THREE.CylinderGeometry(.33,.33,.22,32), materialDark, [.9,-.32,-.62], [Math.PI/2,0,0]],
+      ];
+      geos.forEach(([geo, mat, pos, rot]) => {
+        const mesh = new THREE.Mesh(geo, mat.clone());
+        mesh.position.fromArray(pos);
+        mesh.rotation.set(...rot);
+        group.add(mesh);
+      });
+      group.position.y = -0.15;
+      return group;
+    }
+
+    function updateParts(dt) {
+      if (autoDemo) {
+        autoT += dt;
+        targetExplode = (Math.sin(autoT * 1.15 - Math.PI / 2) + 1) * 0.5;
+      }
+
+      // 更顺滑的缓动：低通滤波 + smootherstep，拖动时不会硬跳。
+      const explodeFollow = 1 - Math.pow(0.000045, dt);
+      currentExplode += (targetExplode - currentExplode) * explodeFollow;
+      const eased = THREE.MathUtils.smootherstep(currentExplode, 0, 1);
+
+      for (const part of parts) {
+        const e = eased;
+        const breathe = Math.sin(clock.elapsedTime * 2.4 + part.distance) * 0.018 * e;
+        const focusT = selectedPart === part ? THREE.MathUtils.smootherstep(currentExplode, 0.25, 1) : 0;
+        part.node.position.copy(part.basePosition)
+          .addScaledVector(part.direction, part.distance * (e + breathe))
+          .addScaledVector(part.focusDirection, 6.2 * focusT);
+        part.node.quaternion.copy(part.baseQuaternion);
+        part.node.rotateOnAxis(part.spinAxis, part.spin * e + focusT * 0.28);
+      }
+
+      // 鼠标移动时跟随鼠标；鼠标静止后自动缓慢 360° 旋转。
+      const idle = performance.now() - lastPointerMoveTime > IDLE_SPIN_DELAY && !dragging;
+      isIdleSpinning = idle;
+      if (idle) {
+        idleSpinAngle += dt * IDLE_SPIN_SPEED;
+        targetRotY = idleSpinAngle;
+        targetRotX = 0;
+      } else {
+        targetRotY = FRONT_ROTATION_Y + pointerNX * (MOUSE_ROTATION_RANGE * 0.5);
+        targetRotX = -pointerNY * 0.16;
+        idleSpinAngle = currentRotY;
+      }
+
+      const rotFollow = 1 - Math.pow(0.00018, dt);
+      currentRotY += (targetRotY - currentRotY) * rotFollow;
+      currentRotX += (targetRotX - currentRotX) * rotFollow;
+      modelRoot.rotation.y = currentRotY;
+      modelRoot.rotation.x = currentRotX;
+
+      const zoomFollow = 1 - Math.pow(0.0007, dt);
+      currentZoom += (targetZoom - currentZoom) * zoomFollow;
+      modelRoot.scale.setScalar(currentZoom);
+
+      // 无底部光圈
+
+      const pct = Math.round(currentExplode * 100);
+      percentEl.textContent = pct + '%';
+      barEl.style.width = pct + '%';
+    }
+
+    function updatePointer(e) {
+      pointerNX = THREE.MathUtils.clamp((e.clientX / Math.max(innerWidth, 1)) * 2 - 1, -1, 1);
+      pointerNY = THREE.MathUtils.clamp((e.clientY / Math.max(innerHeight, 1)) * 2 - 1, -1, 1);
+      lastPointerMoveTime = performance.now();
+      isIdleSpinning = false;
+    }
+
+    function setExplodeFromPointer(clientX) {
+      const normalized = THREE.MathUtils.clamp(clientX / Math.max(innerWidth, 1), 0, 1);
+      targetExplode = THREE.MathUtils.smoothstep(normalized, 0.05, 0.95);
+    }
+
+    function startDrag(e) {
+      pointerDownX = e.clientX;
+      pointerDownY = e.clientY;
+
+      // 模型爆开后，单击用于选择零件；明显拖动才继续控制爆炸。
+      idleClickMode = currentExplode > 0.22 || isIdleSpinning;
+      if (idleClickMode) {
+        dragging = false;
+        canvas.setPointerCapture?.(e.pointerId);
+        return;
+      }
+
+      idleClickMode = false;
+
+      updatePointer(e);
+      dragging = true;
+      autoDemo = false;
+      dragStartX = e.clientX;
+      dragStartExplode = targetExplode;
+      setExplodeFromPointer(e.clientX);
+      canvas.setPointerCapture?.(e.pointerId);
+    }
+
+    function moveDrag(e) {
+      const moved = Math.hypot(e.clientX - pointerDownX, e.clientY - pointerDownY);
+      // 爆开后的点击模式：小幅移动仍算点击；大幅移动才退出点击模式并恢复拖拽。
+      if (idleClickMode && moved < 12) return;
+      if (idleClickMode && moved >= 12) {
+        idleClickMode = false;
+        updatePointer(e);
+        dragging = true;
+        dragStartX = pointerDownX;
+        dragStartExplode = targetExplode;
+      }
+      if (isIdleSpinning && !dragging) return;
+      updatePointer(e);
+      if (!dragging) return;
+      const delta = (e.clientX - dragStartX) / Math.max(innerWidth * 0.48, 1);
+      targetExplode = THREE.MathUtils.clamp(dragStartExplode + delta, 0, 1);
+    }
+
+    function endDrag(e) {
+      const wasIdleClickMode = idleClickMode;
+      idleClickMode = false;
+      dragging = false;
+      canvas.releasePointerCapture?.(e.pointerId);
+      const moved = Math.hypot(e.clientX - pointerDownX, e.clientY - pointerDownY);
+      if (wasIdleClickMode && moved < 12) pickPart(e, true);
+    }
+
+    function eachMaterial(material, callback) {
+      if (Array.isArray(material)) material.forEach(callback);
+      else if (material) callback(material);
+    }
+
+    function setFocusPart(part) {
+      selectedPart = part;
+      focusScene.clear();
+      setupFocusLights();
+      focusMesh = null;
+
+      if (!part) {
+        canvas.classList.remove('focus-blur');
+        focusCanvas.classList.remove('active');
+        parts.forEach((p) => eachMaterial(p.node.material, (m) => {
+          m.transparent = false;
+          m.opacity = 1;
+          m.depthWrite = true;
+          if (m.emissive) m.emissive.set(0x000000);
+          m.needsUpdate = true;
+        }));
+        return;
+      }
+
+      canvas.classList.add('focus-blur');
+      focusCanvas.classList.add('active');
+      parts.forEach((p) => eachMaterial(p.node.material, (m) => {
+        m.transparent = true;
+        m.opacity = p === part ? 0.1 : 0.035;
+        m.depthWrite = p === part;
+        if (m.emissive) m.emissive.set(p === part ? 0x111111 : 0x000000);
+        m.needsUpdate = true;
+      }));
+
+      focusMesh = part.node.clone(false);
+      const focusMaterial = new THREE.MeshPhysicalMaterial({
+        color: 0x777777,
+        roughness: 0.30,
+        metalness: 0.48,
+        clearcoat: 0.62,
+        clearcoatRoughness: 0.2,
+        envMapIntensity: 0.85
+      });
+      focusMesh.material = focusMaterial;
+      focusMesh.matrixAutoUpdate = false;
+      focusScene.add(focusMesh);
+    }
+
+    function pickPart(e, force = false) {
+      // 爆开到一定程度后即可点击零件；点击后零件单独浮出，背景虚化。
+      if (!force && currentExplode < 0.22) return;
+      if (currentExplode < 0.18) return;
+      clickMouse.x = (e.clientX / innerWidth) * 2 - 1;
+      clickMouse.y = -(e.clientY / innerHeight) * 2 + 1;
+      raycaster.setFromCamera(clickMouse, camera);
+      const hits = raycaster.intersectObjects(parts.map((p) => p.node), false);
+      if (!hits.length) {
+        setFocusPart(null);
+        return;
+      }
+      const hitPart = parts.find((p) => p.node === hits[0].object);
+      setFocusPart(selectedPart === hitPart ? null : hitPart);
+    }
+
+    function handleWheel(e) {
+      e.preventDefault();
+      const factor = Math.exp(-e.deltaY * 0.0012);
+      targetZoom = THREE.MathUtils.clamp(targetZoom * factor, MIN_ZOOM, MAX_ZOOM);
+    }
+
+    canvas.addEventListener('pointerdown', startDrag);
+    canvas.addEventListener('pointermove', moveDrag);
+    canvas.addEventListener('pointerup', endDrag);
+    canvas.addEventListener('pointercancel', endDrag);
+    canvas.addEventListener('wheel', handleWheel, { passive: false });
+    window.addEventListener('pointermove', updatePointer, { passive: true });
+    canvas.addEventListener('dblclick', () => { autoDemo = !autoDemo; autoT = 0; });
+    window.addEventListener('keydown', (e) => {
+      if (e.key.toLowerCase() === 'r') { autoDemo = false; targetExplode = 0; }
+      if (e.key === ' ') { autoDemo = !autoDemo; autoT = 0; }
+    });
+
+    function showFallback(reason) {
+      console.warn('切换备用模型：', reason);
+      modelRoot.clear();
+      const fallback = createSyntheticParts();
+      frameObject(fallback);
+      modelRoot.add(fallback);
+      registerParts(modelRoot);
+      refreshMaterialLighting();
+      modelReady = true;
+      loading.querySelector('b').textContent = '真实模型暂未显示';
+      loadText.textContent = `${reason}。已先显示备用爆炸模型，请打开浏览器控制台查看详细报错。`;
+      setTimeout(() => loading.classList.add('hidden'), 2600);
+    }
+
+    function loadProductModel() {
+      const modelUrl = `./assets/xyber_air.fbx?v=${Date.now()}`;
+      let finished = false;
+      const timeout = setTimeout(() => {
+        if (!finished) showFallback('真实模型下载或解析超时，可能是手机性能或网络限制');
+      }, 45000);
+
+      loadText.textContent = '正在下载 3D 模型，请稍候...';
+      new FBXLoader().load(
+        modelUrl,
+        (object) => {
+          if (finished) return;
+          finished = true;
+          clearTimeout(timeout);
+          try {
+            loadText.textContent = '下载完成，正在解析模型...';
+            frameObject(object);
+            modelRoot.add(object);
+            loadText.textContent = '正在建立随机爆炸视图...';
+            registerParts(modelRoot);
+            refreshMaterialLighting();
+            modelReady = true;
+            loading.classList.add('hidden');
+            setTimeout(() => { if (loading.parentNode) loading.remove(); }, 500);
+          } catch (error) {
+            showFallback(`模型整理失败：${error?.message || error}`);
+          }
+        },
+        (xhr) => {
+          if (xhr.lengthComputable) {
+            loadText.textContent = `正在下载 3D 模型 ${Math.round(xhr.loaded / xhr.total * 100)}%`;
+          } else {
+            loadText.textContent = `正在下载 3D 模型 ${(xhr.loaded / 1024 / 1024).toFixed(1)} MB`;
+          }
+        },
+        (error) => {
+          if (finished) return;
+          finished = true;
+          clearTimeout(timeout);
+          showFallback(`FBX 加载失败：${error?.message || '请确认通过本地服务访问页面'}`);
+        }
+      );
+    }
+
+    loadProductModel();
+
+    function setBackgroundColor(color) {
+      document.body.style.background = color;
+      scene.background = new THREE.Color(color);
+      if (bgColorInput) bgColorInput.value = color;
+    }
+
+    function refreshMaterialLighting() {
+      const key = Number(keyLightRange?.value || keyLight.intensity);
+      const rim = Number(rimLightRange?.value || rimA.intensity);
+      renderer.toneMappingExposure = THREE.MathUtils.clamp(0.72 + key * 0.075 + rim * 0.025, 0.65, 1.75);
+
+      parts.forEach((part) => eachMaterial(part.node.material, (m) => {
+        if ('envMapIntensity' in m) m.envMapIntensity = 0.18 + rim * 0.035;
+        if ('roughness' in m) m.roughness = THREE.MathUtils.clamp(0.48 - key * 0.018, 0.24, 0.52);
+        m.needsUpdate = true;
+      }));
+
+      if (focusMesh && focusMesh.material) {
+        eachMaterial(focusMesh.material, (m) => {
+          if ('envMapIntensity' in m) m.envMapIntensity = 0.35 + rim * 0.08;
+          m.needsUpdate = true;
+        });
+      }
+      if (focusKey) focusKey.intensity = keyLight.intensity * 1.25;
+      if (focusRim) focusRim.intensity = rimA.intensity * 0.9;
+    }
+
+    function bindControls() {
+      document.querySelectorAll('.swatch').forEach((btn) => {
+        btn.addEventListener('click', () => setBackgroundColor(btn.dataset.bg));
+      });
+      bgColorInput?.addEventListener('input', (e) => setBackgroundColor(e.target.value));
+      keyLightRange?.addEventListener('input', (e) => {
+        keyLight.intensity = Number(e.target.value);
+        topSoftLight.intensity = keyLight.intensity * 0.58;
+        frontFillLight.intensity = keyLight.intensity * 0.36;
+        keyValue.textContent = keyLight.intensity.toFixed(1);
+        refreshMaterialLighting();
+      });
+      rimLightRange?.addEventListener('input', (e) => {
+        const value = Number(e.target.value);
+        rimA.intensity = value;
+        rimB.intensity = value * 0.78;
+        rimValue.textContent = value.toFixed(1);
+        refreshMaterialLighting();
+      });
+      studioToggle?.addEventListener('change', (e) => {
+        studioLights.forEach((light) => { light.visible = e.target.checked; });
+        hemiLight.intensity = e.target.checked ? 0.42 : 0.08;
+        refreshMaterialLighting();
+      });
+    }
+    bindControls();
+
+    function addStars() {
+      const geo = new THREE.BufferGeometry();
+      const count = 360;
+      const positions = new Float32Array(count * 3);
+      for (let i = 0; i < count; i++) {
+        const r = 14 + Math.random() * 22;
+        const a = Math.random() * Math.PI * 2;
+        positions[i * 3] = Math.cos(a) * r;
+        positions[i * 3 + 1] = -1 + Math.random() * 12;
+        positions[i * 3 + 2] = Math.sin(a) * r;
+      }
+      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      const mat = new THREE.PointsMaterial({ color: 0xaedcff, size: 0.025, transparent: true, opacity: 0.48 });
+      scene.add(new THREE.Points(geo, mat));
+    }
+    addStars();
+
+    function resize() {
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+      renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+      focusRenderer.setSize(innerWidth, innerHeight);
+      focusRenderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    }
+    window.addEventListener('resize', resize);
+
+    renderer.setAnimationLoop(() => {
+      const dt = Math.min(clock.getDelta(), 0.033);
+      if (!dragging && !autoDemo && modelReady && targetExplode > 0 && targetExplode < 0.035) targetExplode = 0;
+      updateParts(dt);
+      controls.update();
+      renderer.render(scene, camera);
+      if (focusMesh && selectedPart) {
+        focusMesh.matrix.copy(selectedPart.node.matrixWorld);
+        focusMesh.matrix.scale(new THREE.Vector3(1.18, 1.18, 1.18));
+        focusRenderer.render(focusScene, camera);
+      } else {
+        focusRenderer.clear();
+      }
+    });
+  </script>
+</body>
+</html>
